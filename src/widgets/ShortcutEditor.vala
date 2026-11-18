@@ -137,6 +137,7 @@ public class Terminal.ShortcutEditor : Adw.PreferencesPage {
     action_map.@set(ACTION_WIN_EDIT_PREFERENCES, _("Preferences"));
     action_map.@set(ACTION_WIN_COPY, _("Copy"));
     action_map.@set(ACTION_WIN_PASTE, _("Paste"));
+    action_map.@set(ACTION_WIN_EMOJI_PICKER, _("Insert Emoji"));
     action_map.@set(ACTION_WIN_CLEAR_SCROLLBACK, _("Reset and Clear"));
     action_map.@set(ACTION_WIN_SEARCH, _("Search"));
     action_map.@set(ACTION_WIN_FULLSCREEN, _("Fullscreen"));

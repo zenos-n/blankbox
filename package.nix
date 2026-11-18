@@ -24,7 +24,7 @@
 
 stdenv.mkDerivation {
   pname = "blankbox";
-  version = "0.15.2.12";
+  version = "0.15.2.13";
   src = lib.cleanSourceWith {
     src = ./.;
     filter = path: type:
@@ -49,7 +49,8 @@ stdenv.mkDerivation {
   doCheck = true;
   checkPhase = ''
     runHook preCheck
-    dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- xvfb-run -a meson test --print-errorlogs
+    export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+    dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- xvfb-run -a -s "-screen 0 1280x1024x24" env GDK_BACKEND=x11 GSK_RENDERER=cairo meson test --print-errorlogs
     runHook postCheck
   '';
 

@@ -58,3 +58,21 @@ Also test resizing, fractional scaling, transparency, IME, accessibility,
 clipboard and drag/drop, command completion, and Sixel images. Capture idle RSS
 after repeatedly opening and closing tabs. Do not set `TERM=xterm-kitty` until
 the required protocols actually exist.
+
+## Ctrl+Tab overlay, 0.15.2.13
+
+The release build and complete Nix package build passed all six check groups
+on GTK 4.22.4, libadwaita 1.9.3, VTE 0.84.1 and GLib 2.88.3. Isolated Xvfb/X11
+checks used the Cairo renderer, without changing the desktop renderer.
+The cold three-terminal overlay painted in 9.8 ms with direct controller input;
+actual XTest Ctrl+Tab input painted in 36.5–53.2 ms. With 100 tabs, first feedback
+for opening, arrow navigation and selection painted in 29.3, 8.8 and 12.6 ms.
+These are observed runs, not hardware-independent latency guarantees.
+
+Regression checks cover retained previews of hidden terminals, positional/MRU
+ordering, commit/cancel, keyboard and tile selection, outside dismissal, tab
+closure/transfer, setting changes, focus restoration and narrow-window layout.
+The thumbnail adapter keeps GTK render nodes at 160×100 logical pixels; it does
+not read full-size textures back to the CPU. GPU throughput, Wayland input
+latency, screen-reader acceptance and fractional-scale acceptance remain
+unmeasured for this overlay.

@@ -69,6 +69,12 @@
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
+                <property name="title" translatable="yes" context="shortcut window">Insert emoji</property>
+                <property name="action-name">win.emoji-picker</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkShortcutsShortcut">
                 <property name="title" translatable="yes" context="shortcut window">Reset and Clear</property>
                 <property name="action-name">win.clear-scrollback</property>
               </object>

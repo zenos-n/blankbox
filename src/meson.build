@@ -3,6 +3,7 @@ blackbox_cli = 'blankbox'
 blackbox_sources = files(
   'Application.vala',
   'CommandLine.vala',
+  'vapi/tab-switcher.vapi',
 )
 
 subdir('widgets')
@@ -37,6 +38,7 @@ blackbox_deps = [
 ]
 
 # https://github.com/elementary/terminal/blob/d9620eb12331a28c658f97ac9a1bdb809aa90089/meson.build
+add_project_arguments('-I' + meson.current_source_dir() / 'widgets', language: 'c')
 vapi_dir = meson.current_source_dir() / 'vapi'
 add_project_arguments('--vapidir=' + vapi_dir, language: 'vala')
 add_project_arguments('-DPCRE2_CODE_UNIT_WIDTH=0', language: 'c')

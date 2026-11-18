@@ -115,10 +115,8 @@ public class Terminal.Window : Adw.ApplicationWindow {
   Gtk.Box     layout_box;
   Gtk.Overlay overlay;
   private static uint next_id = 0;
-  Gee.ArrayList<Adw.TabPage> tab_history = new Gee.ArrayList<Adw.TabPage>();
-  Gee.ArrayList<Adw.TabPage>? tab_cycle = null;
-  int tab_cycle_index = 0;
-  bool selecting_tab_cycle = false;
+  Gnosis.TabSwitcherModel tab_switcher_model;
+  Gnosis.TabSwitcher tab_switcher;
   bool control_held = false;
 
   weak Adw.TabPage? tab_menu_target = null;
@@ -179,6 +177,12 @@ public class Terminal.Window : Adw.ApplicationWindow {
 
     this.overlay = new Gtk.Overlay();
     this.overlay.child = this.layout_box;
+    this.tab_switcher_model = new Gnosis.TabSwitcherModel(this.tab_view, this.settings.schema);
+    this.tab_switcher = new Gnosis.TabSwitcher(this.tab_switcher_model);
+    this.overlay.add_overlay(this.tab_switcher);
+    this.tab_switcher_model.closed.connect(() => {
+      if (this.is_active) this.active_terminal?.grab_focus();
+    });
 
     this.tab_overview = new Adw.TabOverview() {
       view = this.tab_view,
@@ -288,18 +292,8 @@ public class Terminal.Window : Adw.ApplicationWindow {
     });
 
     this.tab_view.notify["selected-page"].connect(() => {
-      if (!this.selecting_tab_cycle) this.finish_tab_cycle();
       this.on_tab_selected();
     });
-    this.tab_view.page_attached.connect((page, position) => {
-      if (!this.tab_history.contains(page)) this.tab_history.add(page);
-      this.finish_tab_cycle();
-    });
-    this.tab_view.page_detached.connect((page, position) => {
-      this.tab_history.remove(page);
-      this.finish_tab_cycle();
-    });
-    this.settings.notify["tab-switching-order"].connect(this.finish_tab_cycle);
 
     this.tab_view.setup_menu.connect(this.on_setup_menu);
 
@@ -326,22 +320,56 @@ public class Terminal.Window : Adw.ApplicationWindow {
     tab_keys.key_pressed.connect((keyval, keycode, state) => {
       this.control_held = (state & Gdk.ModifierType.CONTROL_MASK) != 0 ||
                          keyval == Gdk.Key.Control_L || keyval == Gdk.Key.Control_R;
-      return false;
+      bool active = this.tab_switcher_model.active;
+      if (!active && this.visible_dialog != null) return false;
+      if (this.control_held &&
+          (state & (Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)) == 0 &&
+          (keyval == Gdk.Key.Tab || keyval == Gdk.Key.ISO_Left_Tab)) {
+        this.tab_overview.open = false;
+        int direction = (state & Gdk.ModifierType.SHIFT_MASK) != 0 ||
+                        keyval == Gdk.Key.ISO_Left_Tab ? -1 : 1;
+        this.tab_switcher_model.begin(direction);
+        return true;
+      }
+      if (!active) return false;
+      switch (keyval) {
+        case Gdk.Key.Escape: this.tab_switcher_model.cancel(); break;
+        case Gdk.Key.Return:
+        case Gdk.Key.KP_Enter: this.tab_switcher_model.commit(); break;
+        case Gdk.Key.Left: this.tab_switcher_model.move(-1); break;
+        case Gdk.Key.Right: this.tab_switcher_model.move(1); break;
+        case Gdk.Key.Up:
+          this.tab_switcher_model.move(-(int) this.tab_switcher.get_columns()); break;
+        case Gdk.Key.Down:
+          this.tab_switcher_model.move((int) this.tab_switcher.get_columns()); break;
+      }
+      return true;
     });
     tab_keys.key_released.connect((keyval, keycode, state) => {
-      if (keyval == Gdk.Key.Control_L || keyval == Gdk.Key.Control_R ||
-          (state & Gdk.ModifierType.CONTROL_MASK) == 0) {
+      if (keyval == Gdk.Key.Control_L || keyval == Gdk.Key.Control_R) {
         this.control_held = false;
-        this.finish_tab_cycle();
+        this.tab_switcher_model.commit();
       }
     });
     ((Gtk.Widget) this).add_controller(tab_keys);
     this.notify["is-active"].connect(() => {
       if (!this.is_active) {
         this.control_held = false;
-        this.finish_tab_cycle();
+        this.tab_switcher_model.cancel();
       }
     });
+    var outside = new Gtk.GestureClick() {
+      name = "tab-switcher-outside",
+      propagation_phase = Gtk.PropagationPhase.CAPTURE,
+      button = 0,
+    };
+    outside.pressed.connect((n_press, x, y) => {
+      if (this.tab_switcher_model.active &&
+          !this.tab_switcher.contains_widget(this.pick(x, y, Gtk.PickFlags.DEFAULT))) {
+        this.tab_switcher_model.cancel();
+      }
+    });
+    ((Gtk.Widget) this).add_controller(outside);
 
     this.close_request.connect(this.on_close_request);
 
@@ -586,6 +614,10 @@ public class Terminal.Window : Adw.ApplicationWindow {
     sa.activate.connect(() => {
       this.on_paste_activated();
     });
+    this.add_action(sa);
+
+    sa = new SimpleAction("emoji-picker", null);
+    sa.activate.connect(() => this.active_terminal?.show_emoji_picker());
     this.add_action(sa);
 
     this.copy_action = new SimpleAction("copy", null);
@@ -961,51 +993,13 @@ public class Terminal.Window : Adw.ApplicationWindow {
   }
 
   public void focus_next_tab() {
-    if (this.tab_view.n_pages <= 1) return;
-    if (this.settings.tab_switching_order == 1) {
-      this.focus_recent_tab(1);
-      return;
-    }
-    if (!this.tab_view.select_next_page()) {
-      this.tab_view.set_selected_page(this.tab_view.get_nth_page(0));
-    }
+    if (this.tab_switcher_model.begin(1) && !this.control_held)
+      this.tab_switcher_model.commit();
   }
 
   public void focus_previous_tab() {
-    if (this.tab_view.n_pages <= 1) return;
-    if (this.settings.tab_switching_order == 1) {
-      this.focus_recent_tab(-1);
-      return;
-    }
-    if (!this.tab_view.select_previous_page()) {
-      this.tab_view.set_selected_page(this.tab_view.get_nth_page(
-                                        this.tab_view.n_pages - 1));
-    }
-  }
-
-  private void finish_tab_cycle() {
-    this.tab_cycle = null;
-    var page = this.tab_view.selected_page;
-    if (page != null) {
-      this.tab_history.remove(page);
-      this.tab_history.insert(0, page);
-    }
-  }
-
-  private void focus_recent_tab(int direction) {
-    if (this.tab_cycle == null) {
-      this.finish_tab_cycle();
-      this.tab_cycle = new Gee.ArrayList<Adw.TabPage>();
-      this.tab_cycle.add_all(this.tab_history);
-      this.tab_cycle_index = 0;
-    }
-    // Keep a stable order until Control is released, so every tab is reachable.
-    this.tab_cycle_index = (this.tab_cycle_index + direction + this.tab_cycle.size)
-                          % this.tab_cycle.size;
-    this.selecting_tab_cycle = true;
-    this.tab_view.selected_page = this.tab_cycle[this.tab_cycle_index];
-    this.selecting_tab_cycle = false;
-    if (!this.control_held) this.finish_tab_cycle();
+    if (this.tab_switcher_model.begin(-1) && !this.control_held)
+      this.tab_switcher_model.commit();
   }
 
   public void focus_nth_tab(int index) {

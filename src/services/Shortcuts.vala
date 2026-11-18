@@ -29,6 +29,7 @@ namespace Terminal {
   public const string ACTION_WIN_EDIT_PREFERENCES = "win.edit_preferences";
   public const string ACTION_WIN_COPY = "win.copy";
   public const string ACTION_WIN_PASTE = "win.paste";
+  public const string ACTION_WIN_EMOJI_PICKER = "win.emoji-picker";
   public const string ACTION_WIN_SEARCH = "win.search";
   public const string ACTION_WIN_CLEAR_SCROLLBACK = "win.clear-scrollback";
   public const string ACTION_WIN_FULLSCREEN = "win.fullscreen";
@@ -90,6 +91,8 @@ public class Terminal.Keymap : Object, Json.Serializable {
     _keymap.set(ACTION_WIN_EDIT_PREFERENCES, "<Control>comma");
     _keymap.set(ACTION_WIN_COPY, "<Shift><Control>c");
     _keymap.set(ACTION_WIN_PASTE, "<Shift><Control>v");
+    _keymap.set(ACTION_WIN_EMOJI_PICKER, "<Control><Shift>semicolon");
+    _keymap.set(ACTION_WIN_EMOJI_PICKER, "<Control>colon");
     _keymap.set(ACTION_WIN_SEARCH, "<Shift><Control>f");
     _keymap.set(ACTION_WIN_FULLSCREEN, "F11");
     _keymap.set(ACTION_WIN_SHOW_HELP_OVERLAY, "<Shift><Control>question");

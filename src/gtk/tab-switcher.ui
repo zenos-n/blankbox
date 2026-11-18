@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later; copied from Gnosis tab-switcher.blp. -->
+<interface>
+  <template class="EphyTabSwitcher" parent="AdwBin">
+    <property name="visible">false</property>
+    <property name="hexpand">true</property>
+    <property name="halign">fill</property>
+    <property name="valign">center</property>
+    <property name="margin-start">24</property>
+    <property name="margin-end">24</property>
+    <property name="margin-top">24</property>
+    <property name="margin-bottom">24</property>
+    <property name="child">
+      <object class="AdwClamp">
+        <property name="maximum-size">560</property>
+        <property name="tightening-threshold">560</property>
+        <property name="child">
+          <object class="GtkBox" id="surface">
+            <property name="orientation">vertical</property>
+            <style><class name="gnosis-tab-switcher-surface"/></style>
+            <child>
+              <object class="GtkScrolledWindow">
+                <property name="hscrollbar-policy">never</property>
+                <property name="vscrollbar-policy">automatic</property>
+                <property name="max-content-height">360</property>
+                <property name="propagate-natural-height">true</property>
+                <property name="margin-start">12</property>
+                <property name="margin-end">12</property>
+                <property name="margin-top">12</property>
+                <property name="margin-bottom">12</property>
+                <property name="child">
+                  <object class="GtkFlowBox" id="grid">
+                    <property name="homogeneous">true</property>
+                    <property name="min-children-per-line">1</property>
+                    <property name="max-children-per-line">3</property>
+                    <property name="row-spacing">8</property>
+                    <property name="column-spacing">8</property>
+                    <property name="selection-mode">single</property>
+                    <property name="activate-on-single-click">true</property>
+                  </object>
+                </property>
+              </object>
+            </child>
+          </object>
+        </property>
+      </object>
+    </property>
+  </template>
+</interface>

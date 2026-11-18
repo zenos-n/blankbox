@@ -2,6 +2,153 @@
 
 Terminal.Application test_application;
 
+Gtk.EmojiChooser? find_emoji_picker(Gtk.Widget terminal) {
+  for (var child = terminal.get_first_child(); child != null; child = child.get_next_sibling()) {
+    if (child is Gtk.EmojiChooser) return child as Gtk.EmojiChooser;
+  }
+  return null;
+}
+
+void capture_emoji_picker(string name) throws Error {
+  var tool = Environment.get_variable("BLANKBOX_EMOJI_SCREENSHOT_TOOL");
+  if (tool != null) Process.spawn_sync(null,
+    { tool, "import", "-window", "root", "/tmp/blankbox-emoji-" + name + ".png" },
+    null, 0, null, null, null, null);
+}
+
+void test_emoji_placement() throws Error {
+  var settings = Terminal.Settings.get_default();
+  settings.schema.set_value("terminal-padding", new Variant("(uuuu)", 10u, 10u, 10u, 10u));
+  Gtk.Settings.get_default().gtk_enable_animations = false;
+  var window = new Terminal.Window(test_application, "sleep 30", "/");
+  window.set_default_size(800, 700);
+  window.present();
+  var terminal = window.active_terminal;
+  wait_frames(150);
+  terminal.feed("\x1b[2;7H".data);
+  wait_frames(50);
+  var accels = test_application.get_accels_for_action(Terminal.ACTION_WIN_EMOJI_PICKER);
+  bool semicolon = false, colon = false;
+  foreach (var accel in accels) {
+    uint key;
+    Gdk.ModifierType modifiers;
+    assert(Gtk.accelerator_parse(accel, out key, out modifiers));
+    semicolon |= key == Gdk.Key.semicolon && modifiers ==
+      (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK);
+    colon |= key == Gdk.Key.colon && modifiers == Gdk.ModifierType.CONTROL_MASK;
+  }
+  assert(semicolon && colon);
+  window.title = "Blankbox emoji keyboard test";
+  int64 start = get_monotonic_time();
+  var driver = Environment.get_variable("BLANKBOX_EMOJI_KEYBOARD_DRIVER");
+  if (driver != null) Process.spawn_command_line_async(driver);
+  else assert(((Gtk.Widget) window).activate_action(Terminal.ACTION_WIN_EMOJI_PICKER, null));
+  Gtk.EmojiChooser? chooser = null;
+  int64 deadline = start + 400 * TimeSpan.MILLISECOND;
+  while (get_monotonic_time() < deadline) {
+    chooser = find_emoji_picker(terminal);
+    if (chooser != null && chooser.get_mapped()) break;
+    MainContext.default().iteration(false);
+    Thread.usleep(1000);
+  }
+  assert(chooser != null && chooser.get_mapped());
+  int64 painted = 0;
+  ulong handler = chooser.get_frame_clock().after_paint.connect(() => {
+    if (painted == 0) painted = get_monotonic_time();
+  });
+  chooser.queue_draw();
+  while (painted == 0 && get_monotonic_time() < deadline) {
+    MainContext.default().iteration(false);
+    Thread.usleep(1000);
+  }
+  SignalHandler.disconnect(chooser.get_frame_clock(), handler);
+  assert(painted != 0 && painted < deadline);
+  Test.message("Cold emoji picker first frame: %.1f ms", (painted - start) / 1000.0);
+  assert(chooser.position == Gtk.PositionType.BOTTOM);
+  Gdk.Rectangle anchor;
+  assert(chooser.get_pointing_to(out anchor));
+  assert(anchor.x == 6 * terminal.get_char_width());
+  assert(anchor.y == terminal.get_char_height());
+  assert(anchor.width == terminal.get_char_width());
+  assert(anchor.height == terminal.get_char_height());
+  var popup = ((Gtk.Native) chooser).get_surface() as Gdk.Popup;
+  assert(popup != null);
+  assert(popup.get_surface_anchor() == Gdk.Gravity.NORTH);
+  capture_emoji_picker("below");
+  chooser.popdown();
+  wait_frames(30);
+  assert(!chooser.visible);
+
+  terminal.feed("\x1b[%ld;7H".printf(terminal.get_row_count() - 1).data);
+  wait_frames(50);
+  // Positioning must work with accessibility disabled too.
+  terminal.enable_a11y = false;
+  assert(((Gtk.Widget) window).activate_action(Terminal.ACTION_WIN_EMOJI_PICKER, null));
+  wait_frames(50);
+  assert(chooser.position == Gtk.PositionType.TOP);
+  assert(chooser.get_pointing_to(out anchor));
+  capture_emoji_picker("above");
+  assert(popup.get_surface_anchor() == Gdk.Gravity.SOUTH);
+  chooser.popdown();
+  for (int i = 0; i < 80; i++) terminal.feed("scrollback\r\n".data);
+  wait_frames(100);
+  terminal.vadjustment.value = terminal.vadjustment.lower;
+  terminal.show_emoji_picker();
+  wait_frames(50);
+  assert(chooser.get_pointing_to(out anchor));
+  assert(anchor.y >= 0 && anchor.y < terminal.get_height());
+  terminal.visible = false;
+  assert(!chooser.visible);
+  terminal.on_before_close();
+  window.destroy();
+}
+
+void test_emoji_insertion() throws Error {
+  string emoji = "🧑🏽‍💻";
+  var directory = DirUtils.make_tmp("blankbox-emoji-XXXXXX");
+  var output = directory + "/input";
+  var ready = directory + "/ready";
+  var script = "stty raw -echo; touch " + Shell.quote(ready) +
+    "; head -c %d > ".printf(emoji.length) + Shell.quote(output);
+  var window = new Terminal.Window(test_application, "sh -c " + Shell.quote(script), "/");
+  window.present();
+  var terminal = window.active_terminal;
+  int64 deadline = get_monotonic_time() + 5 * TimeSpan.SECOND;
+  while ((!FileUtils.test(ready, FileTest.EXISTS) || terminal.pid <= 0 || !terminal.get_mapped()) &&
+         get_monotonic_time() < deadline)
+    wait_frames(10);
+  assert(FileUtils.test(ready, FileTest.EXISTS));
+  assert(terminal.pid > 0 && terminal.get_mapped());
+  assert(((Gtk.Widget) window).activate_action(Terminal.ACTION_WIN_EMOJI_PICKER, null));
+  var chooser = find_emoji_picker(terminal);
+  assert(chooser != null && chooser.get_mapped());
+  // Search-field editing must not send the terminal's Ctrl+Backspace binding.
+  var controllers = terminal.observe_controllers();
+  for (uint i = 0; i < controllers.get_n_items(); i++) {
+    var keys = controllers.get_item(i) as Gtk.EventControllerKey;
+    if (keys != null && keys.name == "terminal-input")
+      assert(!keys.key_pressed(Gdk.Key.BackSpace, 0, Gdk.ModifierType.CONTROL_MASK));
+  }
+  chooser.emoji_picked(emoji);
+  deadline = get_monotonic_time() + 5 * TimeSpan.SECOND;
+  string bytes = "";
+  while (get_monotonic_time() < deadline) {
+    if (FileUtils.test(output, FileTest.EXISTS)) {
+      FileUtils.get_contents(output, out bytes);
+      if (bytes.length >= emoji.length) break;
+    }
+    wait_frames(10);
+  }
+  if (bytes != emoji) Test.message("Emoji PTY output %d/%d bytes: %s (%s)",
+    bytes.length, emoji.length, bytes.escape(), output);
+  assert(bytes == emoji);
+  terminal.on_before_close();
+  window.destroy();
+  FileUtils.unlink(ready);
+  FileUtils.unlink(output);
+  DirUtils.remove(directory);
+}
+
 void test_modified_key_input() throws Error {
   var directory = DirUtils.make_tmp("blankbox-keyboard-XXXXXX");
   var output = directory + "/input";
@@ -406,104 +553,226 @@ void test_floating_tab_overview() {
   settings.show_headerbar = true;
 }
 
-void test_recent_tab_order() {
-  var settings = Terminal.Settings.get_default();
-  assert(settings.schema.get_default_value("tab-switching-order").get_uint32() == 0);
-  settings.tab_switching_order = 0;
-  var window = new Terminal.Window(test_application, null, "/", true);
-  window.focus_next_tab();
-  window.focus_previous_tab();
-  var a = window.tab_view.append(new Gtk.Label("A"));
-  var b = window.tab_view.append(new Gtk.Label("B"));
-  var c = window.tab_view.append(new Gtk.Label("C"));
-  var d = window.tab_view.append(new Gtk.Label("D"));
-  window.tab_view.selected_page = d;
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == a);
-  window.focus_previous_tab();
-  assert(window.tab_view.selected_page == d);
-
-  var preferences = new Terminal.PreferencesWindow(window, test_application);
-  var row = preferences.get_template_child(typeof(Terminal.PreferencesWindow),
-    "tab_switching_order_combo_row") as Adw.ComboRow;
-  assert(row != null && row.selected == 0);
-  row.selected = 1;
-  assert(settings.tab_switching_order == 1);
-
-  Gtk.EventControllerKey? keys = null;
+Gtk.EventControllerKey tab_switcher_keys(Terminal.Window window) {
   var controllers = window.observe_controllers();
   for (uint i = 0; i < controllers.get_n_items(); i++) {
     var controller = controllers.get_item(i) as Gtk.EventControllerKey;
-    if (controller != null && controller.name == "tab-switching") keys = controller;
+    if (controller != null && controller.name == "tab-switching") return controller;
   }
-  assert(keys != null && keys.propagation_phase == Gtk.PropagationPhase.CAPTURE);
+  assert_not_reached();
+}
 
-  // Visit C, A, B, D: this history differs from horizontal order.
-  window.tab_view.selected_page = c;
-  window.tab_view.selected_page = a;
-  window.tab_view.selected_page = b;
-  window.tab_view.selected_page = d;
-  keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK);
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == b);
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == a);
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == c);
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == d);
-  window.focus_previous_tab();
-  assert(window.tab_view.selected_page == c);
-  keys.key_released(Gdk.Key.Control_L, 0, Gdk.ModifierType.CONTROL_MASK);
-  // Intermediate visits did not overwrite history. Releasing Control commits C.
-  keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK);
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == d);
-  keys.key_released(Gdk.Key.Control_L, 0, Gdk.ModifierType.CONTROL_MASK);
-  keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK);
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == c);
-  keys.key_released(Gdk.Key.Control_L, 0, Gdk.ModifierType.CONTROL_MASK);
+Gnosis.TabSwitcher? find_tab_switcher(Gtk.Widget widget) {
+  if (widget is Gnosis.TabSwitcher) return (Gnosis.TabSwitcher) widget;
+  for (var child = widget.get_first_child(); child != null; child = child.get_next_sibling()) {
+    var result = find_tab_switcher(child);
+    if (result != null) return result;
+  }
+  return null;
+}
 
-  // Reordering tabs leaves recency intact; closing during a cycle cancels it.
-  assert(window.tab_view.reorder_page(d, 0));
+void test_recent_tab_order() {
+  var settings = Terminal.Settings.get_default();
+  assert(settings.schema.get_default_value("tab-switching-order").get_uint32() == 0);
+  var view = new Adw.TabView();
+  var model = new Gnosis.TabSwitcherModel(view, settings.schema);
+  assert(!model.begin(1));
+  var a = view.append(new Gtk.Label("A")); a.title = "A";
+  assert(!model.begin(1));
+  var b = view.append(new Gtk.Label("B")); b.title = "B";
+  var c = view.append(new Gtk.Label("C")); c.title = "C";
+  var d = view.append(new Gtk.Label("D")); d.title = "D";
+  view.selected_page = d;
+  settings.tab_switching_order = 0;
+  assert(model.begin(1) && model.selected_index == 0);
+  assert(view.selected_page == d);
+  model.commit(); assert(view.selected_page == a);
+  model.begin(-1); model.commit(); assert(view.selected_page == d);
+
+  settings.tab_switching_order = 1;
+  view.selected_page = c; view.selected_page = a;
+  view.selected_page = b; view.selected_page = d;
+  assert(model.begin(1));
+  assert(((Gnosis.TabSwitcherItem) model.get_items().get_item(1)).get_title() == "B");
+  assert(model.selected_index == 1 && view.selected_page == d);
+  model.begin(1); model.begin(1); assert(model.selected_index == 3);
+  model.begin(1); assert(model.selected_index == 0);
+  model.move(-1); model.commit(); assert(view.selected_page == c);
+  model.begin(1); model.commit(); assert(view.selected_page == d);
+  model.begin(1); model.cancel(); assert(view.selected_page == d);
+  assert(!model.active && model.get_items().get_n_items() == 0);
+  model.begin(1); model.activate(1); assert(view.selected_page == c);
+
+  assert(view.reorder_page(d, 0));
+  model.begin(1); model.commit(); assert(view.selected_page == d);
+  model.begin(1);
+  view.close_page(b);
+  assert(!model.active && view.n_pages == 3);
+  var other = new Adw.TabView();
+  other.append(new Gtk.Label("E"));
+  model.begin(1); view.transfer_page(d, other, 1);
+  assert(!model.active);
+  view.selected_page = c;
+  model.begin(1); model.commit(); assert(view.selected_page == a);
+  model.begin(1); settings.tab_switching_order = 0; assert(!model.active);
+  model.begin(1); model.commit(); assert(view.selected_page == c);
+  model.begin(1); view.selected_page = a; assert(!model.active);
+}
+
+void collect_switcher_pictures(Gtk.Widget widget, Gee.ArrayList<Gtk.Picture> pictures) {
+  if (widget is Gtk.Picture) pictures.add((Gtk.Picture) widget);
+  for (var child = widget.get_first_child(); child != null; child = child.get_next_sibling())
+    collect_switcher_pictures(child, pictures);
+}
+
+void test_tab_switcher_overlay() {
+  var settings = Terminal.Settings.get_default();
+  settings.show_headerbar = false;
+  settings.floating_controls = true;
+  settings.tab_switching_order = 0;
+  var window = new Terminal.Window(test_application, "sleep 30", "/");
+  window.set_default_size(800, 600);
+  window.present();
+  wait_frames(150);
+  window.active_terminal.feed("First terminal preview\r\n".data);
+  wait_frames(50);
+  var a = window.tab_view.selected_page;
+  window.new_tab("sleep 30", "/");
+  wait_frames(150);
+  window.active_terminal.feed("Second terminal preview\r\n".data);
+  wait_frames(50);
+  var b = window.tab_view.selected_page;
+  window.new_tab("sleep 30", "/");
+  wait_frames(150);
+  window.active_terminal.feed("Third terminal preview\r\n".data);
+  wait_frames(50);
+  var c = window.tab_view.selected_page;
+  a.title = "First terminal"; b.title = "Second terminal"; c.title = "Third terminal";
+  var keys = tab_switcher_keys(window);
+  var switcher = find_tab_switcher(window);
+  assert(switcher != null && !switcher.visible);
+  window.title = "Blankbox tab switcher keyboard test";
+  int64 start = get_monotonic_time();
+  int64 painted = 0;
+  ulong handler = window.get_frame_clock().after_paint.connect(() => {
+    if (painted == 0 && switcher.get_mapped()) painted = get_monotonic_time();
+  });
+  var driver = Environment.get_variable("BLANKBOX_SWITCHER_KEYBOARD_DRIVER");
+  if (driver == null) assert(keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK));
+  else {
+    try { Process.spawn_command_line_async(driver); }
+    catch (Error e) { error("%s", e.message); }
+  }
+  int64 deadline = start + 400 * TimeSpan.MILLISECOND;
+  while (painted == 0 && get_monotonic_time() < deadline) {
+    MainContext.default().iteration(false); Thread.usleep(1000);
+  }
+  SignalHandler.disconnect(window.get_frame_clock(), handler);
+  assert(painted != 0 && painted < deadline);
+  Test.message("Cold tab switcher first frame: %.1f ms", (painted - start) / 1000.0);
+  assert(window.tab_view.selected_page == c && switcher.visible);
+  wait_frames(50);
+  assert(switcher.get_columns() == 2);
+  var pictures = new Gee.ArrayList<Gtk.Picture>();
+  collect_switcher_pictures(switcher, pictures);
+  assert(pictures.size == 3);
+  foreach (var picture in pictures) {
+    assert(picture.paintable != null);
+    assert(picture.paintable.get_intrinsic_width() == 160);
+    assert(picture.paintable.get_intrinsic_height() == 100);
+    var preview = new Gtk.Snapshot();
+    picture.paintable.snapshot(preview, 160, 100);
+    var node = preview.to_node();
+    assert(node != null);
+    var image = window.get_renderer().render_texture(node, null);
+    var pixels = new uint8[image.get_width() * image.get_height() * 4];
+    image.download(pixels, image.get_width() * 4);
+    // Text must be present in the previews of all three visited terminals.
+    bool text_visible = false;
+    for (int i = 0; i < pixels.length; i += 4)
+      text_visible |= pixels[i] > 100 && pixels[i+1] > 100 && pixels[i+2] > 100;
+    assert(text_visible);
+  }
+  if (Environment.get_variable("BLACKBOX_TEST_SCREENSHOT") != null) {
+    var paintable = new Gtk.WidgetPaintable(window);
+    var snapshot = new Gtk.Snapshot();
+    paintable.snapshot(snapshot, window.get_width(), window.get_height());
+    var node = snapshot.to_node();
+    var texture = window.get_renderer().render_texture(node, null);
+    assert(texture.save_to_png("/tmp/blankbox-tab-switcher.png"));
+  }
+  keys.key_released(Gdk.Key.Control_L, 0, Gdk.ModifierType.CONTROL_MASK);
+  assert(!switcher.visible && window.tab_view.selected_page == a);
+  assert(window.active_terminal.has_focus);
+  keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK);
+  keys.key_pressed(Gdk.Key.Escape, 0, Gdk.ModifierType.CONTROL_MASK);
+  assert(!switcher.visible && window.tab_view.selected_page == a);
+  keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK);
+  keys.key_pressed(Gdk.Key.Right, 0, Gdk.ModifierType.CONTROL_MASK);
+  keys.key_pressed(Gdk.Key.Return, 0, Gdk.ModifierType.CONTROL_MASK);
+  assert(!switcher.visible && window.tab_view.selected_page == c);
   keys.key_pressed(Gdk.Key.ISO_Left_Tab, 0,
     Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK);
-  window.focus_previous_tab();
-  assert(window.tab_view.selected_page == a);
-  window.tab_view.close_page(b);
-  assert(window.tab_view.n_pages == 3);
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == c);
-  keys.key_released(Gdk.Key.Control_R, 0, Gdk.ModifierType.CONTROL_MASK);
-
-  // Moving a tab between windows removes it from the old window's history.
-  var other = new Terminal.Window(test_application, null, "/", true);
-  var e = other.tab_view.append(new Gtk.Label("E"));
-  window.tab_view.transfer_page(d, other.tab_view, 1);
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == a);
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == c);
-  other.tab_view.selected_page = d;
-  other.focus_next_tab();
-  assert(other.tab_view.selected_page == e);
-
+  keys.key_released(Gdk.Key.Control_R, 0, 0);
+  assert(window.tab_view.selected_page == b);
   keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK);
-  window.focus_next_tab();
-  window.tab_view.selected_page = c;
-  window.focus_next_tab();
+  wait_frames(30);
+  keys.key_pressed(Gdk.Key.Up, 0, Gdk.ModifierType.CONTROL_MASK);
+  keys.key_released(Gdk.Key.Control_L, 0, 0);
   assert(window.tab_view.selected_page == a);
-  settings.schema.set_uint("tab-switching-order", 0);
-  assert(row.selected == 0);
-  window.focus_next_tab();
-  assert(window.tab_view.selected_page == c);
-  keys.key_released(Gdk.Key.Control_L, 0, Gdk.ModifierType.CONTROL_MASK);
-  window.tab_view.close_page(a);
-  window.focus_next_tab();
-  window.focus_previous_tab();
-  assert(window.tab_view.selected_page == c);
-  other.destroy();
+  keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK);
+  var grid = switcher.get_template_child(typeof(Gnosis.TabSwitcher), "grid") as Gtk.FlowBox;
+  assert(grid != null);
+  grid.child_activated(grid.get_child_at_index(1));
+  assert(!switcher.visible && window.tab_view.selected_page == b);
+  keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK);
+  var controllers = window.observe_controllers();
+  for (uint i = 0; i < controllers.get_n_items(); i++) {
+    var controller = controllers.get_item(i) as Gtk.GestureClick;
+    if (controller != null && controller.name == "tab-switcher-outside") controller.pressed(1, 2, 550);
+  }
+  assert(!switcher.visible && window.tab_view.selected_page == b);
+  // The same copied layout fits one column in a narrow terminal.
+  window.set_default_size(360, 500);
+  wait_frames(100);
+  keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK);
+  wait_frames(50);
+  assert(switcher.get_columns() == 1);
+  keys.key_pressed(Gdk.Key.Escape, 0, Gdk.ModifierType.CONTROL_MASK);
+  for (int i = 0; i < window.tab_view.n_pages; i++)
+    ((Terminal.TerminalTab) window.tab_view.get_nth_page(i).child).on_before_close();
+  window.destroy();
+}
+
+void test_tab_switcher_many_tabs() {
+  var window = new Terminal.Window(test_application, null, "/", true);
+  for (int i = 0; i < 100; i++) {
+    var page = window.tab_view.append(new Gtk.Label("Terminal %d".printf(i)));
+    page.title = "Terminal %d".printf(i);
+  }
+  window.present(); wait_frames(100);
+  var keys = tab_switcher_keys(window);
+  var switcher = find_tab_switcher(window);
+  int64 painted = 0;
+  ulong handler = window.get_frame_clock().after_paint.connect(() => {
+    if (painted == 0) painted = get_monotonic_time();
+  });
+  for (int action = 0; action < 3; action++) {
+    painted = 0;
+    int64 start = get_monotonic_time();
+    if (action == 0) keys.key_pressed(Gdk.Key.Tab, 0, Gdk.ModifierType.CONTROL_MASK);
+    else if (action == 1) keys.key_pressed(Gdk.Key.Down, 0, Gdk.ModifierType.CONTROL_MASK);
+    else keys.key_released(Gdk.Key.Control_L, 0, 0);
+    int64 deadline = start + 400 * TimeSpan.MILLISECOND;
+    window.queue_draw();
+    while (painted == 0 && get_monotonic_time() < deadline) {
+      MainContext.default().iteration(false); Thread.usleep(1000);
+    }
+    assert(painted != 0 && painted < deadline);
+    Test.message("100-tab switcher action %d first frame: %.1f ms", action, (painted - start) / 1000.0);
+  }
+  SignalHandler.disconnect(window.get_frame_clock(), handler);
+  assert(!switcher.visible);
   window.destroy();
 }
 
@@ -546,9 +815,17 @@ int main(string[] args) {
     Test.add_func("/cursor/shapes", test_cursor_shapes);
     Test.add_func("/cursor/geometry-and-animation", test_cursor_geometry_and_animation);
     Test.add_func("/cursor/color-preference", test_cursor_color_preference);
+    Test.add_func("/emoji/placement-and-feedback", () => {
+      try { test_emoji_placement(); } catch (Error e) { error("%s", e.message); }
+    });
+    Test.add_func("/emoji/pty-insertion", () => {
+      try { test_emoji_insertion(); } catch (Error e) { error("%s", e.message); }
+    });
     Test.add_func("/tabs/overview", test_tab_overview);
     Test.add_func("/tabs/floating-overview", test_floating_tab_overview);
     Test.add_func("/tabs/recent-order", test_recent_tab_order);
+    Test.add_func("/tabs/switcher-overlay", test_tab_switcher_overlay);
+    Test.add_func("/tabs/switcher-many-tabs", test_tab_switcher_many_tabs);
     Test.add_func("/keyboard/modified-key-input", () => {
       try { test_modified_key_input(); } catch (Error e) { error("%s", e.message); }
     });

@@ -24,10 +24,12 @@ and VTE 0.84. See [FORK.md](FORK.md#build-and-checks) for Meson instructions.
 
 ## Features
 
+- Ctrl+Shift+; opens a searchable emoji picker beside the terminal cursor.
 - Native tabs and tab overview, including floating controls in headerless mode.
 - Desktop accent integration, configurable terminal colors, fonts and padding.
 - Animated cursor trail, with a white cursor by default and optional accent color.
-- Positional or most recently used tab switching; hold Ctrl to cycle a fixed history.
+- Gnosis’s Ctrl+Tab overlay with terminal previews, positional or recent tab order,
+  arrow keys and click selection. Release Ctrl to select; Escape cancels.
 - Search, configurable shortcuts, process completion notifications and optional Sixel.
 
 Kitty graphics and full Kitty compatibility remain future work. GPU throughput

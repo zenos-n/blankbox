@@ -87,6 +87,7 @@ public class Terminal.Terminal : Vte.Terminal {
   private CursorTrail cursor_trail = new CursorTrail();
   private uint cursor_trail_tick = 0;
   private bool cursor_motion_pending = false;
+  private Gtk.EmojiChooser? emoji_chooser = null;
   internal bool cursor_trail_animating { get { return this.cursor_trail_tick != 0; } }
 
   // FIXME: either get rid of this field, or stop creating a local copy of
@@ -147,6 +148,10 @@ public class Terminal.Terminal : Vte.Terminal {
 
   public override void dispose() {
     this.stop_cursor_trail();
+    if (this.emoji_chooser != null) {
+      this.emoji_chooser.unparent();
+      this.emoji_chooser = null;
+    }
 #if BLACKBOX_DEBUG_MEMORY
     message("Terminal dispose");
 #endif
@@ -154,6 +159,62 @@ public class Terminal.Terminal : Vte.Terminal {
   }
 
   // Methods ===================================================================
+
+  internal Gdk.Rectangle get_emoji_anchor() {
+    long column, row;
+    this.get_cursor_position(out column, out row);
+    int width = (int) this.get_char_width();
+    int height = (int) this.get_char_height();
+    double scroll = this.vadjustment.value;
+    if (!this.scroll_unit_is_pixels) scroll *= height;
+    // Popovers, like snapshots, use the content box; CSS padding is already applied.
+    return Gdk.Rectangle() {
+      x = (int) column * width,
+      y = (int) Math.floor(row * height - scroll),
+      width = width,
+      height = height,
+    };
+  }
+
+  private void position_emoji_picker() {
+    if (this.emoji_chooser == null) return;
+    var anchor = this.get_emoji_anchor();
+    var root = this.get_root() as Gtk.Widget;
+    var point = Graphene.Point().init(anchor.x, anchor.y + anchor.height / 2);
+    var in_root = Graphene.Point();
+    bool above = root != null && this.compute_point(root, point, out in_root)
+                 && in_root.y > root.get_height() / 2;
+    this.emoji_chooser.position = above ? Gtk.PositionType.TOP : Gtk.PositionType.BOTTOM;
+    this.emoji_chooser.set_pointing_to(anchor);
+  }
+
+  public void show_emoji_picker() {
+    if (!this.get_mapped() || !this.input_enabled || this.get_char_height() <= 0) return;
+    this.vadjustment.value = double.max(this.vadjustment.lower,
+      this.vadjustment.upper - this.vadjustment.page_size);
+    if (this.emoji_chooser == null) {
+      this.emoji_chooser = new Gtk.EmojiChooser();
+      this.emoji_chooser.set_parent(this);
+      this.emoji_chooser.emoji_picked.connect((emoji) => {
+        this.emoji_chooser.popdown();
+        this.grab_focus();
+        this.paste_text(emoji);
+      });
+      this.emoji_chooser.closed.connect(() => {
+        if (this.get_mapped()) this.grab_focus();
+      });
+    }
+    this.position_emoji_picker();
+    this.emoji_chooser.popup();
+  }
+
+  public override void size_allocate(int width, int height, int baseline) {
+    base.size_allocate(width, height, baseline);
+    if (this.emoji_chooser != null && this.emoji_chooser.visible) {
+      this.position_emoji_picker();
+      this.emoji_chooser.present();
+    }
+  }
 
   private void cancel_cursor_trail_animation() {
     if (this.cursor_trail_tick != 0) {
@@ -511,6 +572,13 @@ public class Terminal.Terminal : Vte.Terminal {
 
   private void connect_signals() {
     this.unmap.connect(this.stop_cursor_trail);
+    this.unmap.connect(() => this.emoji_chooser?.popdown());
+    this.cursor_moved.connect(() => {
+      if (this.emoji_chooser != null && this.emoji_chooser.visible) this.position_emoji_picker();
+    });
+    this.vadjustment.value_changed.connect(() => {
+      if (this.emoji_chooser != null && this.emoji_chooser.visible) this.position_emoji_picker();
+    });
     this.char_size_changed.connect(this.stop_cursor_trail);
     this.notify["cursor-shape"].connect(() => {
       this.stop_cursor_trail();
@@ -719,6 +787,7 @@ public class Terminal.Terminal : Vte.Terminal {
     uint keycode,
     Gdk.ModifierType state
   ) {
+    if (this.emoji_chooser != null && this.emoji_chooser.visible) return false;
     this.cursor_trail_key(keyval, state);
     var modifiers = state & Gtk.accelerator_get_default_mod_mask();
     if ((keyval == Gdk.Key.Return || keyval == Gdk.Key.KP_Enter) &&

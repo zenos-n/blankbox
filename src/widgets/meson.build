@@ -11,3 +11,5 @@ blackbox_sources += files(
   'TerminalTab.vala',
   'Window.vala',
 )
+
+blackbox_sources += files('ephy-tab-switcher.c', 'ephy-tab-switcher-model.c')
