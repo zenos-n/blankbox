@@ -51,11 +51,16 @@ in stdenv.mkDerivation {
     patchShebangs build-aux/meson/postinstall.py
   '';
 
+  # VTE's transitive GTK path otherwise wins over the app-local backport.
+  preFixup = ''
+    gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : "${terminalGtk}/lib")
+  '';
+
   doCheck = true;
   checkPhase = ''
     runHook preCheck
     export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
-    dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- xvfb-run -a -s "-screen 0 1280x1024x24" env GDK_BACKEND=x11 GSK_RENDERER=cairo meson test --print-errorlogs
+    dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- xvfb-run -a -s "-screen 0 1280x1024x24" env LD_LIBRARY_PATH=${terminalGtk}/lib GDK_BACKEND=x11 GSK_RENDERER=cairo meson test --print-errorlogs
     runHook postCheck
   '';
 
