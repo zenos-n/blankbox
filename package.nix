@@ -4,6 +4,7 @@
   meson,
   ninja,
   pkg-config,
+  patchelf,
   vala,
   gettext,
   python3,
@@ -38,7 +39,7 @@ in stdenv.mkDerivation {
   };
 
   nativeBuildInputs = [
-    meson ninja pkg-config vala gettext python3 desktop-file-utils wrapGAppsHook4
+    meson ninja pkg-config patchelf vala gettext python3 desktop-file-utils wrapGAppsHook4
   ];
   buildInputs = [
     terminalGtk libadwaita vte-gtk4 json-glib pcre2 libxml2 librsvg libgee graphene
@@ -51,9 +52,15 @@ in stdenv.mkDerivation {
     patchShebangs build-aux/meson/postinstall.py
   '';
 
-  # VTE's transitive GTK path otherwise wins over the app-local backport.
-  preFixup = ''
-    gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : "${terminalGtk}/lib")
+  # Prefer the private GTK over VTE's transitive path without exporting it to children.
+  postFixup = ''
+    executable="$out/bin/.blankbox-wrapped"
+    patchelf --force-rpath --set-rpath "${terminalGtk}/lib:$(patchelf --print-rpath "$executable")" "$executable"
+  '';
+  doInstallCheck = true;
+  installCheckPhase = ''
+    env -u LD_LIBRARY_PATH LD_TRACE_LOADED_OBJECTS=1 "$out/bin/.blankbox-wrapped" > libraries.txt
+    grep -F '${terminalGtk}/lib/libgtk-4.so.1' libraries.txt
   '';
 
   doCheck = true;
