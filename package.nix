@@ -22,7 +22,12 @@
   xvfb-run,
 }:
 
-stdenv.mkDerivation {
+let
+  # GTK's X11 popup frame timing bug is independent of terminal rendering.
+  terminalGtk = if gtk4.version == "4.24.1" then gtk4.overrideAttrs (old: {
+    patches = (old.patches or []) ++ [ ./patches/gtk424-frame-submit.patch ];
+  }) else gtk4;
+in stdenv.mkDerivation {
   pname = "blankbox";
   version = "0.15.2.13";
   src = lib.cleanSourceWith {
@@ -36,7 +41,7 @@ stdenv.mkDerivation {
     meson ninja pkg-config vala gettext python3 desktop-file-utils wrapGAppsHook4
   ];
   buildInputs = [
-    gtk4 libadwaita vte-gtk4 json-glib pcre2 libxml2 librsvg libgee graphene
+    terminalGtk libadwaita vte-gtk4 json-glib pcre2 libxml2 librsvg libgee graphene
   ];
   nativeCheckInputs = [ dbus xvfb-run ];
 

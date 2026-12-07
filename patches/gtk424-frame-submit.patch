@@ -1,0 +1,29 @@
+GTK 4.24.1: allow repeated submission while awaiting a throttling hint.
+X11 popup surfaces can share a frame clock. Completion remains false until the
+throttling hint arrives, so another surface may submit the same frame again.
+Keep conflicting nonzero intervals diagnostic; zero means retain the interval.
+Source: https://github.com/GNOME/gtk/blob/4.24.1/gdk/gdkframetimings.c
+License: LGPL-2.1-or-later (upstream GTK)
+
+--- a/gdk/gdkframetimings.c
++++ b/gdk/gdkframetimings.c
+@@ -461,16 +461,16 @@
+         break;
+ 
+       case GDK_FRAME_SKIPPED:
++      case GDK_FRAME_SUBMITTED:
+       case GDK_FRAME_PRESENTED:
+-        /* duplicate calls are allowed, but must have the same values */
+-        if (self->refresh_interval != refresh)
++        /* A zero refresh keeps the existing interval on duplicate submission. */
++        if (refresh != 0 && self->refresh_interval != refresh)
+           {
+             g_warning_once ("Duplicate call to gdk_frame_timings_submitted() with different values.");
+           }
+         return;
+ 
+       case GDK_FRAME_EMPTY:
+-      case GDK_FRAME_SUBMITTED:
+       case GDK_FRAME_DISCARDED:
+         g_warning_once ("gdk_frame_timings_submitted() called on %s frame.",
+                         g_enum_get_value (g_type_class_get (GDK_TYPE_FRAME_RESULT), self->result)->value_nick);
